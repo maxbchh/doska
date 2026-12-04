@@ -10,3 +10,4 @@
 .google-button b{font-size:18px;color:#4285f4}
 .auth-card form label{margin:12px 0}
 #authMessage{margin-top:14px}
+\n/* Image objects and full-screen board */\n.board-fullscreen #roomView{position:fixed;inset:0;z-index:50;background:#10131b;padding:12px;overflow:auto;display:flex;flex-direction:column}.board-fullscreen .room-topline{flex:none}.board-fullscreen .workspace{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 280px}.board-fullscreen .board-panel{min-height:0;height:calc(100vh - 92px)}.board-fullscreen .canvas-wrap{min-height:0}.board-fullscreen .side-panel{max-height:calc(100vh - 92px);overflow:auto}#deleteSelected:disabled{opacity:.35;cursor:not-allowed}@media(max-width:850px){.board-fullscreen .workspace{grid-template-columns:1fr}.board-fullscreen .board-panel{height:calc(100vh - 210px)}.board-fullscreen .side-panel{display:none}}\n
