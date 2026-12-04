@@ -41,14 +41,14 @@
       <div class="section-head"><div><div class="eyebrow">ВАШЕ ПРОСТРАНСТВО</div><h1>Комнаты</h1><p>Создайте новую комнату или присоединитесь по коду.</p></div><div class="user-chip"><span class="avatar" id="userAvatar">Я</span><span id="userEmail"></span></div></div>
       <div class="room-actions">
         <form id="createRoomForm" class="action-card create-card"><div class="action-icon">＋</div><h3>Новая комната</h3><p>Создайте пространство и пригласите участников.</p><input id="roomName" maxlength="80" placeholder="Например, Проект команды" required><input id="displayNameCreate" maxlength="40" placeholder="Как вас называть?" required><button class="primary wide" type="submit">Создать комнату <span>→</span></button></form>
-        <form id="joinRoomForm" class="action-card join-card"><div class="action-icon join-icon">↗</div><h3>Войти по коду</h3><p>Введите код приглашения, который вам отправили.</p><input id="inviteCode" maxlength="10" autocapitalize="characters" placeholder="КОД КОМНАТЫ" required><input id="displayNameJoin" maxlength="40" placeholder="Как вас называть?" required><button class="secondary wide" type="submit">Присоединиться <span>→</span></button></form>
+        <form id="joinRoomForm" class="action-card join-card"><div class="action-icon join-icon">↗</div><h3>Войти по коду</h3><p>Введите код или откройте ссылку-приглашение.</p><input id="inviteCode" maxlength="10" autocapitalize="characters" placeholder="КОД КОМНАТЫ" required><input id="displayNameJoin" maxlength="40" placeholder="Как вас называть?" required><button class="secondary wide" type="submit">Присоединиться <span>→</span></button></form>
       </div>
       <div class="rooms-heading"><h2>Недавние комнаты</h2><span id="roomCount">0 комнат</span></div><div id="roomList" class="room-list"><div class="empty-state">Пока нет комнат. Создайте первую!</div></div>
       <p id="homeMessage" class="message"></p>
     </section>
 
     <section id="roomView" class="room-view hidden">
-      <div class="room-topline"><button id="backHome" class="back-btn">← Все комнаты</button><div class="room-title-wrap"><span class="live-dot"></span><div><h2 id="activeRoomName">Комната</h2><small id="roomCodeLabel">Код приглашения</small></div></div><button id="copyInvite" class="secondary small">⧉ Скопировать код</button></div>
+      <div class="room-topline"><button id="backHome" class="back-btn">← Все комнаты</button><div class="room-title-wrap"><span class="live-dot"></span><div><h2 id="activeRoomName">Комната</h2><small id="roomCodeLabel">Код приглашения</small></div></div><button id="copyInvite" class="secondary small">⧉ Ссылка-приглашение</button></div>
       <div class="workspace">
         <section class="board-panel">
           <div class="board-toolbar">
@@ -63,7 +63,7 @@
           <div id="videoGrid" class="video-grid"><div class="video-tile self-tile"><video id="localVideo" autoplay playsinline muted></video><span class="video-name">Вы</span><span class="video-placeholder">◉</span></div></div>
           <div class="call-controls"><button id="micBtn" class="call-btn" title="Микрофон">♩</button><button id="cameraBtn" class="call-btn" title="Камера">▣</button><button id="screenBtn" class="call-btn" title="Демонстрация экрана">▱</button><button id="leaveCallBtn" class="call-btn danger" title="Завершить звонок">↗</button></div>
           <div class="members-block"><h4>Участники <span id="memberCount">1</span></h4><div id="memberList" class="member-list"></div></div>
-          <div class="invite-note"><span>✦</span><div><b>Пригласите команду</b><p>Отправьте код комнаты, чтобы другие могли присоединиться.</p><button id="copyInviteSide" class="text-btn">Скопировать код →</button></div></div>
+          <div class="invite-note"><span>✦</span><div><b>Пригласите команду</b><p>Отправьте ссылку — участник введёт имя и сразу войдёт.</p><button id="copyInviteSide" class="text-btn">Скопировать ссылку →</button></div></div>
         </aside>
       </div>
     </section>
