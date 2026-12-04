@@ -11,7 +11,7 @@ const views = ["authView", "homeView", "roomView"];
 let session = null, user = null, currentRoom = null, currentRoomCode = "";
 let authMode = "login", homeRooms = [], roomMembers = [], boardItems = [];
 let roomChannel = null, boardChannel = null, signalChannel = null, heartbeat = null;
-let localStream = null, screenStream = null, peers = new Map(), remoteStreams = new Map();
+let localStream = null, screenStream = null, peers = new Map(), remoteStreams = new Map(), pendingCandidates = new Map(), handledSignals = new Set();
 let selectedTool = "pen", drawing = false, activePoints = [], startPoint = null, draftCanvas = null;
 let toastTimer = null;
 
@@ -109,10 +109,10 @@ async function openRoom(room) {
   await refreshMembers();
   await loadBoard();
   await startMedia();
-  subscribeRoom();
   startHeartbeat();
   await setupSignaling();
-  for(const member of roomMembers) if(member.user_id!==user.id && user.id.localeCompare(member.user_id)<0) createOffer(member.user_id);
+  await subscribeRoom();
+  for(const member of roomMembers) if(member.user_id!==user.id) createOffer(member.user_id);
   resizeCanvas();renderBoard();
 }
 $("backHome").addEventListener("click",async()=>{await leaveRoom();showView("homeView");await loadRooms();});
@@ -168,30 +168,52 @@ async function sendSignal(peerId,signal) {
   const {error}=await supabase.from("doska_signals").insert({room_id:currentRoom.id,from_user:user.id,to_user:peerId,signal});
   if(error)console.warn("Signal error",error.message);
 }
-async function setupSignaling() {
-  signalChannel=supabase.channel("doska-signals-"+currentRoom.id+"-"+user.id)
-    .on("postgres_changes",{event:"INSERT",schema:"public",table:"doska_signals",filter:"to_user=eq."+user.id},async payload=>{
-      const row=payload.new;if(row.room_id!==currentRoom?.id)return;
-      try{
-        const s=row.signal;let pc=peers.get(row.from_user);
-        if(s.type==="offer"){
-          pc=createPeer(row.from_user);
-          await pc.setRemoteDescription(new RTCSessionDescription(s.description));
-          const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
-          await sendSignal(row.from_user,{type:"answer",description:pc.localDescription.toJSON()});
-        } else if(s.type==="answer"&&pc){await pc.setRemoteDescription(new RTCSessionDescription(s.description));}
-        else if(s.type==="candidate"&&pc){if(pc.remoteDescription)await pc.addIceCandidate(new RTCIceCandidate(s.candidate));else{pc._pendingCandidates??=[];pc._pendingCandidates.push(s.candidate);}}
-        if(s.type==="offer"||s.type==="answer"){const pending=pc?._pendingCandidates||[];for(const c of pending)await pc.addIceCandidate(new RTCIceCandidate(c));if(pc)pc._pendingCandidates=[];}
-      }catch(e){console.warn("Signal handling",e);}
-      await supabase.from("doska_signals").delete().eq("id",row.id);
-    }).subscribe();
+async function flushCandidates(peerId,pc) {
+  const queued=pendingCandidates.get(peerId)||[];
+  for(const candidate of queued){try{await pc.addIceCandidate(new RTCIceCandidate(candidate));}catch(e){console.warn("ICE candidate",e);}}
+  pendingCandidates.delete(peerId);
+  const localQueued=pc._pendingCandidates||[];
+  for(const candidate of localQueued){try{await pc.addIceCandidate(new RTCIceCandidate(candidate));}catch(e){console.warn("ICE candidate",e);}}
+  pc._pendingCandidates=[];
 }
-function subscribeRoom() {
-  roomChannel=supabase.channel("doska-room-"+currentRoom.id)
-    .on("postgres_changes",{event:"*",schema:"public",table:"doska_room_members",filter:"room_id=eq."+currentRoom.id},async payload=>{
-      if(payload.eventType==="INSERT"&&payload.new.user_id!==user.id){await refreshMembers();if(user.id.localeCompare(payload.new.user_id)<0)createOffer(payload.new.user_id);}
-      else await refreshMembers();
-    }).subscribe();
+async function handleSignalRow(row) {
+  if(!row||row.room_id!==currentRoom?.id||handledSignals.has(row.id))return;
+  handledSignals.add(row.id);
+  try{
+    const s=row.signal;let pc=peers.get(row.from_user);
+    if(s.type==="offer"){
+      pc=createPeer(row.from_user);
+      await pc.setRemoteDescription(new RTCSessionDescription(s.description));
+      await flushCandidates(row.from_user,pc);
+      const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
+      await sendSignal(row.from_user,{type:"answer",description:pc.localDescription.toJSON()});
+    } else if(s.type==="answer"&&pc){
+      await pc.setRemoteDescription(new RTCSessionDescription(s.description));
+      await flushCandidates(row.from_user,pc);
+    } else if(s.type==="candidate"){
+      if(pc&&pc.remoteDescription)await pc.addIceCandidate(new RTCIceCandidate(s.candidate));
+      else if(pc){pc._pendingCandidates??=[];pc._pendingCandidates.push(s.candidate);}
+      else {const queue=pendingCandidates.get(row.from_user)||[];queue.push(s.candidate);pendingCandidates.set(row.from_user,queue);}
+    }
+  }catch(e){console.warn("Signal handling",e);}
+  await supabase.from("doska_signals").delete().eq("id",row.id);
+}
+async function setupSignaling() {
+  await new Promise(resolve=>{
+    signalChannel=supabase.channel("doska-signals-"+currentRoom.id+"-"+user.id)
+      .on("postgres_changes",{event:"INSERT",schema:"public",table:"doska_signals",filter:"to_user=eq."+user.id},payload=>handleSignalRow(payload.new))
+      .subscribe(status=>{if(status==="SUBSCRIBED")resolve();});
+  });
+  const {data,error}=await supabase.from("doska_signals").select("*").eq("room_id",currentRoom.id).eq("to_user",user.id);
+  if(!error)for(const row of data||[])await handleSignalRow(row);
+}
+async function subscribeRoom() {
+  await new Promise(resolve=>{
+    roomChannel=supabase.channel("doska-room-"+currentRoom.id)
+      .on("postgres_changes",{event:"*",schema:"public",table:"doska_room_members",filter:"room_id=eq."+currentRoom.id},async payload=>{
+        await refreshMembers();
+      }).subscribe(status=>{if(status==="SUBSCRIBED")resolve();});
+  });
   boardChannel=supabase.channel("doska-board-"+currentRoom.id)
     .on("postgres_changes",{event:"INSERT",schema:"public",table:"doska_board_items",filter:"room_id=eq."+currentRoom.id},payload=>{
       if(!boardItems.some(x=>x.id===payload.new.id)){boardItems.push(payload.new);renderBoard();}
@@ -308,7 +330,7 @@ async function leaveRoom(refresh=true) {
   clearInterval(heartbeat);heartbeat=null;
   [roomChannel,boardChannel,signalChannel].forEach(ch=>{if(ch)supabase.removeChannel(ch);});
   roomChannel=boardChannel=signalChannel=null;
-  peers.forEach(pc=>pc.close());peers.clear();remoteStreams.clear();
+  peers.forEach(pc=>pc.close());peers.clear();remoteStreams.clear();pendingCandidates.clear();handledSignals.clear();
   if(localStream)localStream.getTracks().forEach(t=>t.stop());localStream=null;
   if(screenStream)screenStream.getTracks().forEach(t=>t.stop());screenStream=null;
   $("localVideo").srcObject=null;$("videoGrid").innerHTML='<div class="video-tile self-tile"><video id="localVideo" autoplay playsinline muted></video><span class="video-name">Вы</span><span class="video-placeholder">◉</span></div>';
