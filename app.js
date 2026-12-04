@@ -12,7 +12,8 @@ let session = null, user = null, currentRoom = null, currentRoomCode = "";
 let authMode = "login", homeRooms = [], roomMembers = [], boardItems = [];
 let roomChannel = null, boardChannel = null, signalChannel = null, heartbeat = null;
 let localStream = null, screenStream = null, peers = new Map(), remoteStreams = new Map(), pendingCandidates = new Map(), handledSignals = new Set();
-let selectedTool = "pen", drawing = false, activePoints = [], startPoint = null, draftCanvas = null, selectedImageId = null, imageDrag = null;\nconst imageCache = new Map();
+let selectedTool = "pen", drawing = false, activePoints = [], startPoint = null, draftCanvas = null, selectedImageId = null, imageDrag = null;
+const imageCache = new Map();
 let toastTimer = null;
 
 function showView(name) { views.forEach(v => $(v).classList.toggle("hidden", v !== name)); }
@@ -312,14 +313,16 @@ function renderBoard() {
   if(!canvas.width)return;const dpr=Math.min(window.devicePixelRatio||1,2),w=canvas.clientWidth,h=canvas.clientHeight;
   ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);
   for(const item of boardItems){const p=item.payload||{};
-    if(item.item_type==="stroke")drawStroke(p.points,p.color||"#26324a",p.width||4,p.erase);\n    if(item.item_type==="image"){let img=imageCache.get(item.id);if(!img){img=new Image();img.onload=()=>renderBoard();img.src=p.dataUrl;imageCache.set(item.id,img);}if(img.complete&&img.naturalWidth){ctx.drawImage(img,p.x*w,p.y*h,p.w*w,p.h*h);if(selectedImageId===item.id){ctx.save();ctx.strokeStyle="#657cff";ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.strokeRect(p.x*w,p.y*h,p.w*w,p.h*h);ctx.setLineDash([]);ctx.fillStyle="#657cff";ctx.fillRect((p.x+p.w)*w-7,(p.y+p.h)*h-7,14,14);ctx.restore();}}}
+    if(item.item_type==="stroke")drawStroke(p.points,p.color||"#26324a",p.width||4,p.erase);
+    if(item.item_type==="image"){let img=imageCache.get(item.id);if(!img){img=new Image();img.onload=()=>renderBoard();img.src=p.dataUrl;imageCache.set(item.id,img);}if(img.complete&&img.naturalWidth){ctx.drawImage(img,p.x*w,p.y*h,p.w*w,p.h*h);if(selectedImageId===item.id){ctx.save();ctx.strokeStyle="#657cff";ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.strokeRect(p.x*w,p.y*h,p.w*w,p.h*h);ctx.setLineDash([]);ctx.fillStyle="#657cff";ctx.fillRect((p.x+p.w)*w-7,(p.y+p.h)*h-7,14,14);ctx.restore();}}}
     if(item.item_type==="rect"){ctx.strokeStyle=p.color||"#26324a";ctx.lineWidth=p.width||3;ctx.strokeRect(p.x*w,p.y*h,p.w*w,p.h*h);}
     if(item.item_type==="text"||item.item_type==="sticky"){
       const x=p.x*w,y=p.y*h;
       if(item.item_type==="sticky"){ctx.fillStyle=p.bg||"#fff0a8";ctx.fillRect(x,y,Math.max(130,(p.text||"").length*7),78);ctx.fillStyle="#333";}
       else ctx.fillStyle=p.color||"#26324a";
       ctx.font=(p.size||20)+"px Manrope, sans-serif";ctx.textBaseline="top";
-      String(p.text||"").split("\n").forEach((line,i)=>ctx.fillText(line,x+ (item.item_type==="sticky"?10:0),y+(item.item_type==="sticky"?10:0)+i*25));
+      String(p.text||"").split("
+").forEach((line,i)=>ctx.fillText(line,x+ (item.item_type==="sticky"?10:0),y+(item.item_type==="sticky"?10:0)+i*25));
     }
   }
   if(drawing&&activePoints.length)drawStroke(activePoints,$("penColor").value,Number($("penWidth").value),selectedTool==="eraser");
@@ -332,6 +335,9 @@ async function saveItem(type,payload) {
 }
 canvas.addEventListener("pointerdown",e=>{
   if(!currentRoom)return;canvas.setPointerCapture(e.pointerId);const p=pointFromEvent(e);
+  const hit=boardItems.slice().reverse().find(it=>it.item_type==="image"&&p.x>=it.payload.x&&p.x<=it.payload.x+it.payload.w&&p.y>=it.payload.y&&p.y<=it.payload.y+it.payload.h);
+  if(hit){selectedImageId=hit.id;$("deleteSelected").disabled=false;const q=hit.payload,nearHandle=Math.abs(p.x-(q.x+q.w))<.035&&Math.abs(p.y-(q.y+q.h))<.035;imageDrag={id:hit.id,mode:nearHandle?"resize":"move",start:p,original:{...q}};renderBoard();return;}
+  selectedImageId=null;$("deleteSelected").disabled=true;imageDrag=null;
   if(selectedTool==="text"||selectedTool==="sticky"){
     const text=prompt(selectedTool==="sticky"?"Текст заметки:":"Введите текст:");
     if(text?.trim())saveItem(selectedTool==="sticky"?"sticky":"text",{x:p.x,y:p.y,text:text.trim().slice(0,500),color:$("penColor").value,size:20});
@@ -340,11 +346,13 @@ canvas.addEventListener("pointerdown",e=>{
   drawing=true;startPoint=p;activePoints=[p];draftCanvas={};
 });
 canvas.addEventListener("pointermove",e=>{
-  if(!drawing)return;const p=pointFromEvent(e);
+  const p=pointFromEvent(e);if(imageDrag){const dx=p.x-imageDrag.start.x,dy=p.y-imageDrag.start.y,it=boardItems.find(x=>x.id===imageDrag.id);if(it){const q=imageDrag.original;it.payload={...q,...(imageDrag.mode==="resize"?{w:Math.max(.04,q.w+dx),h:Math.max(.04,q.h+dy)}:{x:Math.max(0,Math.min(1-q.w,q.x+dx)),y:Math.max(0,Math.min(1-q.h,q.y+dy))})};renderBoard();}return;}
+  if(!drawing)return;
   if(selectedTool==="rect"){draftCanvas={x:startPoint.x,y:startPoint.y,w:p.x-startPoint.x,h:p.y-startPoint.y};renderBoard();}
   else{activePoints.push(p);renderBoard();}
 });
 canvas.addEventListener("pointerup",async e=>{
+  if(imageDrag){const it=boardItems.find(x=>x.id===imageDrag.id);imageDrag=null;if(it){const {error}=await supabase.from("doska_board_items").update({payload:it.payload}).eq("id",it.id);if(error)toast("Не удалось сохранить размер/положение: "+error.message);}renderBoard();return;}
   if(!drawing)return;drawing=false;
   if(selectedTool==="rect"){
     const p=pointFromEvent(e),rect={x:startPoint.x,y:startPoint.y,w:p.x-startPoint.x,h:p.y-startPoint.y};
@@ -354,7 +362,13 @@ canvas.addEventListener("pointerup",async e=>{
 });
 canvas.addEventListener("pointercancel",()=>{drawing=false;activePoints=[];renderBoard();});
 document.querySelectorAll("[data-tool]").forEach(btn=>btn.addEventListener("click",()=>{selectedTool=btn.dataset.tool;document.querySelectorAll("[data-tool]").forEach(b=>b.classList.toggle("active",b===btn));canvas.style.cursor=selectedTool==="text"||selectedTool==="sticky"?"text":"crosshair";}));
-$("penWidth").addEventListener("input",()=>{$("widthValue").textContent=$("penWidth").value;});\n$("addImageBtn").addEventListener("click",()=>$("imageFile").click());\n$("imageFile").addEventListener("change",async()=>{const file=$("imageFile").files?.[0];if(!file)return;if(!file.type.startsWith("image/")){toast("Выберите файл изображения");return;}if(file.size>12*1024*1024){toast("Изображение слишком большое (максимум 12 МБ)");$("imageFile").value="";return;}try{const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});const img=new Image();img.onload=async()=>{const scale=Math.min(1,1400/img.width,1000/img.height);const cv=document.createElement("canvas");cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);const compressed=cv.toDataURL("image/jpeg",.82);const w=Math.min(.65,cv.width/Math.max(cv.width,cv.height)*.65),h=Math.min(.65,cv.height/Math.max(cv.width,cv.height)*.65);await saveItem("image",{dataUrl:compressed,x:.08,y:.08,w,h});};img.onerror=()=>toast("Не удалось открыть изображение");img.src=dataUrl;}catch(err){toast("Не удалось загрузить изображение");}finally{$("imageFile").value="";}});\n$("deleteSelected").addEventListener("click",async()=>{if(!selectedImageId)return;const id=selectedImageId;const {error}=await supabase.from("doska_board_items").delete().eq("id",id);if(error){toast("Не удалось удалить: "+error.message);return;}boardItems=boardItems.filter(x=>x.id!==id);imageCache.delete(id);selectedImageId=null;$("deleteSelected").disabled=true;renderBoard();});\n$("fullscreenBoard").addEventListener("click",async()=>{const panel=$("roomView");try{if(!document.fullscreenElement){await panel.requestFullscreen();$("fullscreenBoard").textContent="⛶";}else await document.exitFullscreen();}catch(e){toast("Полноэкранный режим недоступен");}});\ndocument.addEventListener("fullscreenchange",()=>{document.body.classList.toggle("board-fullscreen",!!document.fullscreenElement);setTimeout(resizeCanvas,80);});\n
+$("penWidth").addEventListener("input",()=>{$("widthValue").textContent=$("penWidth").value;});
+$("addImageBtn").addEventListener("click",()=>$("imageFile").click());
+$("imageFile").addEventListener("change",async()=>{const file=$("imageFile").files?.[0];if(!file)return;if(!file.type.startsWith("image/")){toast("Выберите файл изображения");return;}if(file.size>12*1024*1024){toast("Изображение слишком большое (максимум 12 МБ)");$("imageFile").value="";return;}try{const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});const img=new Image();img.onload=async()=>{const scale=Math.min(1,1400/img.width,1000/img.height);const cv=document.createElement("canvas");cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);const compressed=cv.toDataURL("image/jpeg",.82);const w=Math.min(.65,cv.width/Math.max(cv.width,cv.height)*.65),h=Math.min(.65,cv.height/Math.max(cv.width,cv.height)*.65);await saveItem("image",{dataUrl:compressed,x:.08,y:.08,w,h});};img.onerror=()=>toast("Не удалось открыть изображение");img.src=dataUrl;}catch(err){toast("Не удалось загрузить изображение");}finally{$("imageFile").value="";}});
+$("deleteSelected").addEventListener("click",async()=>{if(!selectedImageId)return;const id=selectedImageId;const {error}=await supabase.from("doska_board_items").delete().eq("id",id);if(error){toast("Не удалось удалить: "+error.message);return;}boardItems=boardItems.filter(x=>x.id!==id);imageCache.delete(id);selectedImageId=null;$("deleteSelected").disabled=true;renderBoard();});
+$("fullscreenBoard").addEventListener("click",async()=>{const panel=$("roomView");try{if(!document.fullscreenElement){await panel.requestFullscreen();$("fullscreenBoard").textContent="⛶";}else await document.exitFullscreen();}catch(e){toast("Полноэкранный режим недоступен");}});
+document.addEventListener("fullscreenchange",()=>{document.body.classList.toggle("board-fullscreen",!!document.fullscreenElement);setTimeout(resizeCanvas,80);});
+
 $("clearBoard").addEventListener("click",async()=>{
   if(!confirm("Очистить доску для всех участников?"))return;
   const {error}=await supabase.from("doska_board_items").delete().eq("room_id",currentRoom.id);
