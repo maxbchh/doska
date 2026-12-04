@@ -23,39 +23,45 @@ function initials(name="Я") { return name.trim().split(/[\s@._-]+/).filter(Bool
 function showError(error, target="homeMessage") { console.error(error); setMessage(target, error?.message || String(error)); }
 function cleanName(value) { return value.trim().slice(0,40); }
 
-function authModeUI() {
-  const login = authMode === "login";
-  $("authTitle").textContent = login ? "С возвращением" : "Создать аккаунт";
-  $("authSubtitle").textContent = login ? "Войдите, чтобы открыть свои комнаты" : "Зарегистрируйтесь, чтобы начать работу";
-  $("authSubmit").innerHTML = login ? 'Войти <span>→</span>' : 'Зарегистрироваться <span>→</span>';
-  $("authSwitchText").textContent = login ? "Впервые здесь?" : "Уже есть аккаунт?";
-  $("authSwitch").textContent = login ? "Создать аккаунт" : "Войти";
-  $("password").autocomplete = login ? "current-password" : "new-password";
-  setMessage("authMessage","");
-}
-$("authSwitch").addEventListener("click",()=>{authMode=authMode==="login"?"signup":"login";authModeUI();});
+const savedGuestName=()=>localStorage.getItem("doska_guest_name")||"";
+$("guestName").value=savedGuestName();
 $("authForm").addEventListener("submit",async e=>{
-  e.preventDefault(); const email=$("email").value.trim(), password=$("password").value;
-  $("authSubmit").disabled=true; $("authSubmit").textContent="Подождите…";
-  try {
-    const result = authMode==="login"
-      ? await supabase.auth.signInWithPassword({email,password})
-      : await supabase.auth.signUp({email,password,options:{emailRedirectTo:window.location.origin+window.location.pathname}});
-    if(result.error) throw result.error;
-    if(authMode==="signup" && !result.data.session) setMessage("authMessage","Проверьте почту и подтвердите регистрацию.",true);
-    else await handleSession(result.data.session);
-  } catch(err) { showError(err,"authMessage"); }
-  finally { $("authSubmit").disabled=false; authModeUI(); }
+  e.preventDefault();
+  const displayName=cleanName($("guestName").value);
+  if(!displayName){setMessage("authMessage","Введите имя.");return;}
+  localStorage.setItem("doska_guest_name",displayName);
+  $("authSubmit").disabled=true;$("authSubmit").textContent="Подключаем…";setMessage("authMessage","");
+  try{
+    let activeSession=session;
+    if(!activeSession){
+      const {data,error}=await supabase.auth.signInAnonymously({options:{data:{display_name:displayName}}});
+      if(error)throw error;
+      activeSession=data.session;
+    }
+    await handleSession(activeSession,displayName);
+  }catch(err){
+    const message=err?.message||String(err);
+    if(/anonymous|disabled|not enabled/i.test(message))setMessage("authMessage","В Supabase нужно включить Anonymous Sign-Ins: Authentication → Sign In / Providers → Anonymous.");
+    else showError(err,"authMessage");
+  }finally{$("authSubmit").disabled=false;$("authSubmit").innerHTML='Продолжить без регистрации <span>→</span>';}
 });
-$("logoutBtn").addEventListener("click",async()=>{await leaveRoom(false);await supabase.auth.signOut();});
-
-async function handleSession(nextSession) {
-  session=nextSession; user=nextSession?.user||null;
+$("logoutBtn").addEventListener("click",async()=>{await leaveRoom(false);await supabase.auth.signOut();await handleSession(null);});
+async function handleSession(nextSession,displayName=savedGuestName()) {
+  session=nextSession;user=nextSession?.user||null;
   if(!user){showView("authView");$("logoutBtn").classList.add("hidden");setConnection(false,"Не подключено");return;}
-  $("logoutBtn").classList.remove("hidden");$("userEmail").textContent=user.email||"Аккаунт";$("userAvatar").textContent=initials(user.email||"Я");
-  setConnection(true,"Подключено");showView("homeView");await loadRooms();
+  $("logoutBtn").classList.remove("hidden");
+  const shownName=displayName||user.user_metadata?.display_name||user.email||"Участник";
+  $("userEmail").textContent=shownName;$("userAvatar").textContent=initials(shownName);
+  $("displayNameCreate").value=shownName;$("displayNameJoin").value=shownName;
+  setConnection(true,"Подключено");showView("homeView");
+  await loadRooms();
+  const invite=new URLSearchParams(location.search).get("room");
+  if(invite){
+    history.replaceState({}, "", location.pathname+location.hash);
+    await joinRoomByCode(invite,shownName);
+  }
 }
-supabase.auth.onAuthStateChange((_event,next)=>{session=next;user=next?.user||null; if(next && $("authView").classList.contains("hidden")===false) setTimeout(()=>handleSession(next),0);});
+supabase.auth.onAuthStateChange((_event,next)=>{session=next;user=next?.user||null;});
 const {data:initialAuth}=await supabase.auth.getSession();
 if(initialAuth?.session) await handleSession(initialAuth.session);
 
@@ -81,23 +87,28 @@ function escapeHtml(value=""){return String(value).replace(/[&<>"']/g,c=>({"&":"
 $("createRoomForm").addEventListener("submit",async e=>{
   e.preventDefault();setMessage("homeMessage","");
   try {
-    const name=$("roomName").value.trim(), display=cleanName($("displayNameCreate").value);
+    const name=$("roomName").value.trim(), display=cleanName($("displayNameCreate").value||savedGuestName());
     const {data,error}=await supabase.rpc("doska_create_room",{p_name:name,p_display_name:display});
     if(error) throw error;
     const created=Array.isArray(data)?data[0]:data;
     $("roomName").value="";await openRoom({id:created.room_id,name,invite_code:created.invite_code});
   } catch(err){showError(err);}
 });
+async function joinRoomByCode(code,displayName=savedGuestName()){
+  setMessage("homeMessage","");
+  const cleanCode=String(code||"").trim().toUpperCase();
+  const display=cleanName(displayName);
+  if(!cleanCode||!display)throw new Error("Нужны код комнаты и имя.");
+  const {data:roomId,error}=await supabase.rpc("doska_join_room",{p_invite_code:cleanCode,p_display_name:display});
+  if(error)throw error;
+  const {data:room,error:roomError}=await supabase.from("doska_rooms").select("id,name,invite_code").eq("id",roomId).single();
+  if(roomError)throw roomError;
+  $("inviteCode").value="";await openRoom(room);
+}
 $("joinRoomForm").addEventListener("submit",async e=>{
-  e.preventDefault();setMessage("homeMessage","");
-  try {
-    const code=$("inviteCode").value.trim().toUpperCase(),display=cleanName($("displayNameJoin").value);
-    const {data:roomId,error}=await supabase.rpc("doska_join_room",{p_invite_code:code,p_display_name:display});
-    if(error) throw error;
-    const {data:room,error:roomError}=await supabase.from("doska_rooms").select("id,name,invite_code").eq("id",roomId).single();
-    if(roomError) throw roomError;
-    $("inviteCode").value="";await openRoom(room);
-  } catch(err){showError(err);}
+  e.preventDefault();
+  try{await joinRoomByCode($("inviteCode").value,$("displayNameJoin").value||savedGuestName());}
+  catch(err){showError(err);}
 });
 
 async function openRoom(room) {
@@ -117,7 +128,11 @@ async function openRoom(room) {
 }
 $("backHome").addEventListener("click",async()=>{await leaveRoom();showView("homeView");await loadRooms();});
 $("copyInvite").addEventListener("click",copyInvite);$("copyInviteSide").addEventListener("click",copyInvite);
-async function copyInvite(){try{await navigator.clipboard.writeText(currentRoomCode);toast("Код приглашения скопирован");}catch{toast("Код комнаты: "+currentRoomCode);}}
+async function copyInvite(){
+  const url=new URL(location.href);url.searchParams.set("room",currentRoomCode);
+  try{await navigator.clipboard.writeText(url.toString());toast("Ссылка-приглашение скопирована");}
+  catch{toast("Код комнаты: "+currentRoomCode);}
+}
 
 async function refreshMembers() {
   const {data,error}=await supabase.from("doska_room_members").select("user_id,display_name,last_seen_at").eq("room_id",currentRoom.id).gt("last_seen_at",new Date(Date.now()-120000).toISOString()).order("joined_at");
