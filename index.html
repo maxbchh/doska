@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10131b">
+  <meta name="description" content="Доска — совместная онлайн-доска и видеокомнаты.">
+  <title>Доска — вместе работаем</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Доска"><span class="brand-mark"><i></i><i></i><i></i><i></i></span><span>доска</span></a>
+      <div class="top-actions"><span id="connection" class="connection"><b></b> Не подключено</span><button id="logoutBtn" class="ghost hidden">Выйти</button></div>
+    </header>
+
+    <section id="authView" class="auth-layout">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-dot"></span> ПРОСТРАНСТВО ДЛЯ ИДЕЙ</div>
+        <h1>Думайте вместе.<br><span>Создавайте вместе.</span></h1>
+        <p>Одна общая доска, видеосвязь и ваша команда — в одной комнате.</p>
+        <div class="hero-points"><span>✦ Рисование в реальном времени</span><span>✦ До 12 участников</span><span>✦ Сохранение работ</span></div>
+      </div>
+      <div class="auth-card">
+        <div class="auth-heading"><div class="mini-mark">✳</div><h2 id="authTitle">С возвращением</h2><p id="authSubtitle">Войдите, чтобы открыть свои комнаты</p></div>
+        <form id="authForm">
+          <label>Email<input id="email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+          <label>Пароль<input id="password" type="password" autocomplete="current-password" minlength="6" placeholder="Не менее 6 символов" required></label>
+          <button id="authSubmit" class="primary wide" type="submit">Войти <span>→</span></button>
+        </form>
+        <p class="auth-switch"><span id="authSwitchText">Впервые здесь?</span> <button id="authSwitch" class="text-btn">Создать аккаунт</button></p>
+        <p id="authMessage" class="message" role="status"></p>
+      </div>
+    </section>
+
+    <section id="homeView" class="home-view hidden">
+      <div class="section-head"><div><div class="eyebrow">ВАШЕ ПРОСТРАНСТВО</div><h1>Комнаты</h1><p>Создайте новую комнату или присоединитесь по коду.</p></div><div class="user-chip"><span class="avatar" id="userAvatar">Я</span><span id="userEmail"></span></div></div>
+      <div class="room-actions">
+        <form id="createRoomForm" class="action-card create-card"><div class="action-icon">＋</div><h3>Новая комната</h3><p>Создайте пространство и пригласите участников.</p><input id="roomName" maxlength="80" placeholder="Например, Проект команды" required><input id="displayNameCreate" maxlength="40" placeholder="Как вас называть?" required><button class="primary wide" type="submit">Создать комнату <span>→</span></button></form>
+        <form id="joinRoomForm" class="action-card join-card"><div class="action-icon join-icon">↗</div><h3>Войти по коду</h3><p>Введите код приглашения, который вам отправили.</p><input id="inviteCode" maxlength="10" autocapitalize="characters" placeholder="КОД КОМНАТЫ" required><input id="displayNameJoin" maxlength="40" placeholder="Как вас называть?" required><button class="secondary wide" type="submit">Присоединиться <span>→</span></button></form>
+      </div>
+      <div class="rooms-heading"><h2>Недавние комнаты</h2><span id="roomCount">0 комнат</span></div><div id="roomList" class="room-list"><div class="empty-state">Пока нет комнат. Создайте первую!</div></div>
+      <p id="homeMessage" class="message"></p>
+    </section>
+
+    <section id="roomView" class="room-view hidden">
+      <div class="room-topline"><button id="backHome" class="back-btn">← Все комнаты</button><div class="room-title-wrap"><span class="live-dot"></span><div><h2 id="activeRoomName">Комната</h2><small id="roomCodeLabel">Код приглашения</small></div></div><button id="copyInvite" class="secondary small">⧉ Скопировать код</button></div>
+      <div class="workspace">
+        <section class="board-panel">
+          <div class="board-toolbar">
+            <div class="tool-group"><button class="tool active" data-tool="pen" title="Рисовать">✎</button><button class="tool" data-tool="eraser" title="Ластик">◩</button><button class="tool" data-tool="text" title="Текст">T</button><button class="tool" data-tool="sticky" title="Заметка">▤</button><button class="tool" data-tool="rect" title="Прямоугольник">□</button></div>
+            <div class="toolbar-separator"></div><label class="color-picker" title="Цвет"><input id="penColor" type="color" value="#d9e3ff"></label><input id="penWidth" class="width-slider" type="range" min="2" max="18" value="4" title="Толщина"><span id="widthValue">4</span><div class="toolbar-spacer"></div><button id="clearBoard" class="tool subtle" title="Очистить доску">⌫</button>
+          </div>
+          <div class="canvas-wrap"><canvas id="boardCanvas"></canvas><div id="boardHint" class="board-hint">Начните рисовать — всё сохранится автоматически</div></div>
+          <div class="board-footer"><span><i class="tiny-live"></i> Изменения сохраняются автоматически</span><span id="boardItemCount">0 объектов</span></div>
+        </section>
+        <aside class="side-panel">
+          <div class="side-heading"><div><h3>Видеовстреча</h3><p>Общайтесь лицом к лицу</p></div><span class="participant-count" id="participantCount">1/12</span></div>
+          <div id="videoGrid" class="video-grid"><div class="video-tile self-tile"><video id="localVideo" autoplay playsinline muted></video><span class="video-name">Вы</span><span class="video-placeholder">◉</span></div></div>
+          <div class="call-controls"><button id="micBtn" class="call-btn" title="Микрофон">♩</button><button id="cameraBtn" class="call-btn" title="Камера">▣</button><button id="screenBtn" class="call-btn" title="Демонстрация экрана">▱</button><button id="leaveCallBtn" class="call-btn danger" title="Завершить звонок">↗</button></div>
+          <div class="members-block"><h4>Участники <span id="memberCount">1</span></h4><div id="memberList" class="member-list"></div></div>
+          <div class="invite-note"><span>✦</span><div><b>Пригласите команду</b><p>Отправьте код комнаты, чтобы другие могли присоединиться.</p><button id="copyInviteSide" class="text-btn">Скопировать код →</button></div></div>
+        </aside>
+      </div>
+    </section>
+    <footer class="footer"><span>ДОСКА © 2026</span><span>Идеи лучше вместе</span></footer>
+  </main>
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
