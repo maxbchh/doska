@@ -27,13 +27,12 @@
         <div class="hero-points"><span>✦ Рисование в реальном времени</span><span>✦ До 12 участников</span><span>✦ Сохранение работ</span></div>
       </div>
       <div class="auth-card">
-        <div class="auth-heading"><div class="mini-mark">✳</div><h2 id="authTitle">С возвращением</h2><p id="authSubtitle">Войдите, чтобы открыть свои комнаты</p></div>
+        <div class="auth-heading"><div class="mini-mark">✳</div><h2 id="authTitle">Добро пожаловать!</h2><p id="authSubtitle">Введите имя — и сразу присоединяйтесь к работе</p></div>
         <form id="authForm">
-          <label>Email<input id="email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
-          <label>Пароль<input id="password" type="password" autocomplete="current-password" minlength="6" placeholder="Не менее 6 символов" required></label>
-          <button id="authSubmit" class="primary wide" type="submit">Войти <span>→</span></button>
+          <label>Как вас называть?<input id="guestName" type="text" autocomplete="nickname" maxlength="40" placeholder="Ваше имя" required></label>
+          <button id="authSubmit" class="primary wide" type="submit">Продолжить без регистрации <span>→</span></button>
         </form>
-        <p class="auth-switch"><span id="authSwitchText">Впервые здесь?</span> <button id="authSwitch" class="text-btn">Создать аккаунт</button></p>
+        <p class="auth-switch">Аккаунт создавать не нужно. <span>Регистрацию можно будет добавить позже.</span></p>
         <p id="authMessage" class="message" role="status"></p>
       </div>
     </section>
