@@ -12,7 +12,7 @@ let session = null, user = null, currentRoom = null, currentRoomCode = "";
 let authMode = "login", homeRooms = [], roomMembers = [], boardItems = [];
 let roomChannel = null, boardChannel = null, signalChannel = null, heartbeat = null;
 let localStream = null, screenStream = null, peers = new Map(), remoteStreams = new Map(), pendingCandidates = new Map(), handledSignals = new Set();
-let selectedTool = "pen", drawing = false, activePoints = [], startPoint = null, draftCanvas = null;
+let selectedTool = "pen", drawing = false, activePoints = [], startPoint = null, draftCanvas = null, selectedImageId = null, imageDrag = null;\nconst imageCache = new Map();
 let toastTimer = null;
 
 function showView(name) { views.forEach(v => $(v).classList.toggle("hidden", v !== name)); }
@@ -312,7 +312,7 @@ function renderBoard() {
   if(!canvas.width)return;const dpr=Math.min(window.devicePixelRatio||1,2),w=canvas.clientWidth,h=canvas.clientHeight;
   ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);
   for(const item of boardItems){const p=item.payload||{};
-    if(item.item_type==="stroke")drawStroke(p.points,p.color||"#26324a",p.width||4,p.erase);
+    if(item.item_type==="stroke")drawStroke(p.points,p.color||"#26324a",p.width||4,p.erase);\n    if(item.item_type==="image"){let img=imageCache.get(item.id);if(!img){img=new Image();img.onload=()=>renderBoard();img.src=p.dataUrl;imageCache.set(item.id,img);}if(img.complete&&img.naturalWidth){ctx.drawImage(img,p.x*w,p.y*h,p.w*w,p.h*h);if(selectedImageId===item.id){ctx.save();ctx.strokeStyle="#657cff";ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.strokeRect(p.x*w,p.y*h,p.w*w,p.h*h);ctx.setLineDash([]);ctx.fillStyle="#657cff";ctx.fillRect((p.x+p.w)*w-7,(p.y+p.h)*h-7,14,14);ctx.restore();}}}
     if(item.item_type==="rect"){ctx.strokeStyle=p.color||"#26324a";ctx.lineWidth=p.width||3;ctx.strokeRect(p.x*w,p.y*h,p.w*w,p.h*h);}
     if(item.item_type==="text"||item.item_type==="sticky"){
       const x=p.x*w,y=p.y*h;
@@ -354,7 +354,7 @@ canvas.addEventListener("pointerup",async e=>{
 });
 canvas.addEventListener("pointercancel",()=>{drawing=false;activePoints=[];renderBoard();});
 document.querySelectorAll("[data-tool]").forEach(btn=>btn.addEventListener("click",()=>{selectedTool=btn.dataset.tool;document.querySelectorAll("[data-tool]").forEach(b=>b.classList.toggle("active",b===btn));canvas.style.cursor=selectedTool==="text"||selectedTool==="sticky"?"text":"crosshair";}));
-$("penWidth").addEventListener("input",()=>{$("widthValue").textContent=$("penWidth").value;});
+$("penWidth").addEventListener("input",()=>{$("widthValue").textContent=$("penWidth").value;});\n$("addImageBtn").addEventListener("click",()=>$("imageFile").click());\n$("imageFile").addEventListener("change",async()=>{const file=$("imageFile").files?.[0];if(!file)return;if(!file.type.startsWith("image/")){toast("Выберите файл изображения");return;}if(file.size>12*1024*1024){toast("Изображение слишком большое (максимум 12 МБ)");$("imageFile").value="";return;}try{const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});const img=new Image();img.onload=async()=>{const scale=Math.min(1,1400/img.width,1000/img.height);const cv=document.createElement("canvas");cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);const compressed=cv.toDataURL("image/jpeg",.82);const w=Math.min(.65,cv.width/Math.max(cv.width,cv.height)*.65),h=Math.min(.65,cv.height/Math.max(cv.width,cv.height)*.65);await saveItem("image",{dataUrl:compressed,x:.08,y:.08,w,h});};img.onerror=()=>toast("Не удалось открыть изображение");img.src=dataUrl;}catch(err){toast("Не удалось загрузить изображение");}finally{$("imageFile").value="";}});\n$("deleteSelected").addEventListener("click",async()=>{if(!selectedImageId)return;const id=selectedImageId;const {error}=await supabase.from("doska_board_items").delete().eq("id",id);if(error){toast("Не удалось удалить: "+error.message);return;}boardItems=boardItems.filter(x=>x.id!==id);imageCache.delete(id);selectedImageId=null;$("deleteSelected").disabled=true;renderBoard();});\n$("fullscreenBoard").addEventListener("click",async()=>{const panel=$("roomView");try{if(!document.fullscreenElement){await panel.requestFullscreen();$("fullscreenBoard").textContent="⛶";}else await document.exitFullscreen();}catch(e){toast("Полноэкранный режим недоступен");}});\ndocument.addEventListener("fullscreenchange",()=>{document.body.classList.toggle("board-fullscreen",!!document.fullscreenElement);setTimeout(resizeCanvas,80);});\n
 $("clearBoard").addEventListener("click",async()=>{
   if(!confirm("Очистить доску для всех участников?"))return;
   const {error}=await supabase.from("doska_board_items").delete().eq("room_id",currentRoom.id);
