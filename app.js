@@ -32,6 +32,7 @@ function showAuthMode(mode) {
   $("guestForm").classList.toggle("hidden",!inviteAtStart);
   $("authTitle").textContent=inviteAtStart?"Вас пригласили на доску!":(mode==="signup"?"Создать аккаунт":"С возвращением!");
   $("authSubtitle").textContent=inviteAtStart?"Введите имя — регистрация не нужна.":(mode==="signup"?"Создайте аккаунт, чтобы сохранять свои комнаты.":"Войдите в аккаунт или продолжите через Google.");
+  $("accountNameLabel").classList.toggle("hidden",mode!=="signup");
   $("authSubmit").textContent=mode==="signup"?"Создать аккаунт →":"Войти →";
   $("authModeLogin").classList.toggle("active",mode==="login");
   $("authModeSignup").classList.toggle("active",mode==="signup");
