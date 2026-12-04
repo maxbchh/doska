@@ -1,0 +1,319 @@
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+const SUPABASE_URL = "https://yycaxmfljqzfkjukplkz.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Ur6yP5_7LQ-9DGmriBJIpw_zIWJiM7T";
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+});
+
+const $ = (id) => document.getElementById(id);
+const views = ["authView", "homeView", "roomView"];
+let session = null, user = null, currentRoom = null, currentRoomCode = "";
+let authMode = "login", homeRooms = [], roomMembers = [], boardItems = [];
+let roomChannel = null, boardChannel = null, signalChannel = null, heartbeat = null;
+let localStream = null, screenStream = null, peers = new Map(), remoteStreams = new Map();
+let selectedTool = "pen", drawing = false, activePoints = [], startPoint = null, draftCanvas = null;
+let toastTimer = null;
+
+function showView(name) { views.forEach(v => $(v).classList.toggle("hidden", v !== name)); }
+function setConnection(online, label) { const el=$("connection"); el.classList.toggle("online",!!online); el.innerHTML = "<b></b> " + label; }
+function toast(message) { const el=$("toast"); el.textContent=message; el.classList.add("show"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove("show"),2600); }
+function setMessage(id,message,ok=false) { const el=$(id); el.textContent=message; el.style.color=ok?"#83dfb8":""; }
+function initials(name="Я") { return name.trim().split(/[\s@._-]+/).filter(Boolean).slice(0,2).map(x=>x[0]).join("").toUpperCase() || "Я"; }
+function showError(error, target="homeMessage") { console.error(error); setMessage(target, error?.message || String(error)); }
+function cleanName(value) { return value.trim().slice(0,40); }
+
+function authModeUI() {
+  const login = authMode === "login";
+  $("authTitle").textContent = login ? "С возвращением" : "Создать аккаунт";
+  $("authSubtitle").textContent = login ? "Войдите, чтобы открыть свои комнаты" : "Зарегистрируйтесь, чтобы начать работу";
+  $("authSubmit").innerHTML = login ? 'Войти <span>→</span>' : 'Зарегистрироваться <span>→</span>';
+  $("authSwitchText").textContent = login ? "Впервые здесь?" : "Уже есть аккаунт?";
+  $("authSwitch").textContent = login ? "Создать аккаунт" : "Войти";
+  $("password").autocomplete = login ? "current-password" : "new-password";
+  setMessage("authMessage","");
+}
+$("authSwitch").addEventListener("click",()=>{authMode=authMode==="login"?"signup":"login";authModeUI();});
+$("authForm").addEventListener("submit",async e=>{
+  e.preventDefault(); const email=$("email").value.trim(), password=$("password").value;
+  $("authSubmit").disabled=true; $("authSubmit").textContent="Подождите…";
+  try {
+    const result = authMode==="login"
+      ? await supabase.auth.signInWithPassword({email,password})
+      : await supabase.auth.signUp({email,password});
+    if(result.error) throw result.error;
+    if(authMode==="signup" && !result.data.session) setMessage("authMessage","Проверьте почту и подтвердите регистрацию.",true);
+    else await handleSession(result.data.session);
+  } catch(err) { showError(err,"authMessage"); }
+  finally { $("authSubmit").disabled=false; authModeUI(); }
+});
+$("logoutBtn").addEventListener("click",async()=>{await leaveRoom(false);await supabase.auth.signOut();});
+
+async function handleSession(nextSession) {
+  session=nextSession; user=nextSession?.user||null;
+  if(!user){showView("authView");$("logoutBtn").classList.add("hidden");setConnection(false,"Не подключено");return;}
+  $("logoutBtn").classList.remove("hidden");$("userEmail").textContent=user.email||"Аккаунт";$("userAvatar").textContent=initials(user.email||"Я");
+  setConnection(true,"Подключено");showView("homeView");await loadRooms();
+}
+supabase.auth.onAuthStateChange((_event,next)=>{session=next;user=next?.user||null; if(next && $("authView").classList.contains("hidden")===false) setTimeout(()=>handleSession(next),0);});
+const {data:initialAuth}=await supabase.auth.getSession();
+if(initialAuth?.session) await handleSession(initialAuth.session);
+
+async function loadRooms() {
+  setMessage("homeMessage","");
+  const {data:members,error:mErr}=await supabase.from("doska_room_members").select("room_id,display_name").eq("user_id",user.id).order("joined_at",{ascending:false});
+  if(mErr) throw mErr;
+  const ids=[...new Set((members||[]).map(x=>x.room_id))];
+  if(!ids.length){homeRooms=[];renderRooms();return;}
+  const {data:rooms,error}=await supabase.from("doska_rooms").select("id,name,invite_code,created_at").in("id",ids).order("created_at",{ascending:false});
+  if(error) throw error;
+  homeRooms=rooms||[];renderRooms();
+}
+function renderRooms() {
+  $("roomCount").textContent=homeRooms.length+" комнат";
+  const list=$("roomList");
+  if(!homeRooms.length){list.innerHTML='<div class="empty-state">Пока нет комнат. Создайте первую!</div>';return;}
+  list.innerHTML=homeRooms.map(r=>'<article class="room-card" data-room="'+r.id+'"><h3>'+escapeHtml(r.name)+'</h3><p>Код: '+escapeHtml(r.invite_code)+' · Открыть комнату →</p></article>').join("");
+  list.querySelectorAll("[data-room]").forEach(el=>el.addEventListener("click",()=>openRoom(homeRooms.find(r=>r.id===el.dataset.room))));
+}
+function escapeHtml(value=""){return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+
+$("createRoomForm").addEventListener("submit",async e=>{
+  e.preventDefault();setMessage("homeMessage","");
+  try {
+    const name=$("roomName").value.trim(), display=cleanName($("displayNameCreate").value);
+    const {data,error}=await supabase.rpc("doska_create_room",{p_name:name,p_display_name:display});
+    if(error) throw error;
+    const created=Array.isArray(data)?data[0]:data;
+    $("roomName").value="";await openRoom({id:created.room_id,name,invite_code:created.invite_code});
+  } catch(err){showError(err);}
+});
+$("joinRoomForm").addEventListener("submit",async e=>{
+  e.preventDefault();setMessage("homeMessage","");
+  try {
+    const code=$("inviteCode").value.trim().toUpperCase(),display=cleanName($("displayNameJoin").value);
+    const {data:roomId,error}=await supabase.rpc("doska_join_room",{p_invite_code:code,p_display_name:display});
+    if(error) throw error;
+    const {data:room,error:roomError}=await supabase.from("doska_rooms").select("id,name,invite_code").eq("id",roomId).single();
+    if(roomError) throw roomError;
+    $("inviteCode").value="";await openRoom(room);
+  } catch(err){showError(err);}
+});
+
+async function openRoom(room) {
+  if(!room) return;
+  await leaveRoom(false);
+  currentRoom=room;currentRoomCode=room.invite_code;
+  $("activeRoomName").textContent=room.name;$("roomCodeLabel").textContent="Код приглашения: "+room.invite_code;
+  showView("roomView");setConnection(true,"В комнате");
+  await refreshMembers();
+  await loadBoard();
+  await startMedia();
+  subscribeRoom();
+  startHeartbeat();
+  await setupSignaling();
+  for(const member of roomMembers) if(member.user_id!==user.id && user.id.localeCompare(member.user_id)<0) createOffer(member.user_id);
+  resizeCanvas();renderBoard();
+}
+$("backHome").addEventListener("click",async()=>{await leaveRoom();showView("homeView");await loadRooms();});
+$("copyInvite").addEventListener("click",copyInvite);$("copyInviteSide").addEventListener("click",copyInvite);
+async function copyInvite(){try{await navigator.clipboard.writeText(currentRoomCode);toast("Код приглашения скопирован");}catch{toast("Код комнаты: "+currentRoomCode);}}
+
+async function refreshMembers() {
+  const {data,error}=await supabase.from("doska_room_members").select("user_id,display_name,last_seen_at").eq("room_id",currentRoom.id).gt("last_seen_at",new Date(Date.now()-120000).toISOString()).order("joined_at");
+  if(error) throw error;
+  roomMembers=data||[];renderMembers();
+}
+function renderMembers() {
+  $("memberCount").textContent=roomMembers.length;$("participantCount").textContent=roomMembers.length+"/12";
+  $("memberList").innerHTML=roomMembers.map(m=>'<div class="member"><span class="avatar">'+escapeHtml(initials(m.display_name))+'</span><span>'+escapeHtml(m.display_name)+(m.user_id===user.id?" (вы)":"")+'</span><small>● онлайн</small></div>').join("");
+  const grid=$("videoGrid");
+  for(const m of roomMembers){if(m.user_id===user.id)continue;ensureVideoTile(m.user_id,m.display_name);}
+  [...grid.querySelectorAll("[data-peer]")].forEach(el=>{if(!roomMembers.some(m=>m.user_id===el.dataset.peer))el.remove();});
+}
+function ensureVideoTile(peerId,name) {
+  const grid=$("videoGrid");let tile=grid.querySelector('[data-peer="'+peerId+'"]');
+  if(!tile){tile=document.createElement("div");tile.className="video-tile";tile.dataset.peer=peerId;tile.innerHTML='<video autoplay playsinline></video><span class="video-name"></span><span class="video-placeholder">◉</span>';grid.append(tile);}
+  tile.querySelector(".video-name").textContent=name||"Участник";
+  const video=tile.querySelector("video");if(remoteStreams.has(peerId)){video.srcObject=remoteStreams.get(peerId);tile.classList.add("has-video");}
+}
+
+async function startMedia() {
+  try {
+    localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:{width:{ideal:640},height:{ideal:480},facingMode:"user"}});
+    $("localVideo").srcObject=localStream;$("videoGrid").querySelector(".self-tile").classList.add("has-video");
+  } catch(err) {
+    console.warn("Camera/microphone unavailable",err);
+    try {localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});}
+    catch {toast("Камера и микрофон не включены. Разрешите доступ в настройках браузера.");}
+  }
+}
+function createPeer(peerId) {
+  if(peers.has(peerId)) return peers.get(peerId);
+  const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"}]});
+  peers.set(peerId,pc);
+  if(localStream) localStream.getTracks().forEach(track=>pc.addTrack(track,localStream));
+  else {pc.addTransceiver("audio",{direction:"recvonly"});pc.addTransceiver("video",{direction:"recvonly"});}
+  pc.onicecandidate=e=>{if(e.candidate)sendSignal(peerId,{type:"candidate",candidate:e.candidate.toJSON()});};
+  pc.ontrack=e=>{const stream=e.streams[0];if(stream){remoteStreams.set(peerId,stream);const member=roomMembers.find(m=>m.user_id===peerId);ensureVideoTile(peerId,member?.display_name);}};
+  pc.onconnectionstatechange=()=>{if(["failed","closed"].includes(pc.connectionState)){pc.close();peers.delete(peerId);remoteStreams.delete(peerId);const tile=$("videoGrid").querySelector('[data-peer="'+peerId+'"]');if(tile)tile.classList.remove("has-video");}};
+  return pc;
+}
+async function createOffer(peerId) {
+  try{const pc=createPeer(peerId);const offer=await pc.createOffer();await pc.setLocalDescription(offer);await sendSignal(peerId,{type:"offer",description:pc.localDescription.toJSON()});}
+  catch(e){console.warn("Offer failed",e);}
+}
+async function sendSignal(peerId,signal) {
+  if(!currentRoom||!user)return;
+  const {error}=await supabase.from("doska_signals").insert({room_id:currentRoom.id,from_user:user.id,to_user:peerId,signal});
+  if(error)console.warn("Signal error",error.message);
+}
+async function setupSignaling() {
+  signalChannel=supabase.channel("doska-signals-"+currentRoom.id+"-"+user.id)
+    .on("postgres_changes",{event:"INSERT",schema:"public",table:"doska_signals",filter:"to_user=eq."+user.id},async payload=>{
+      const row=payload.new;if(row.room_id!==currentRoom?.id)return;
+      try{
+        const s=row.signal;let pc=peers.get(row.from_user);
+        if(s.type==="offer"){
+          pc=createPeer(row.from_user);
+          await pc.setRemoteDescription(new RTCSessionDescription(s.description));
+          const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
+          await sendSignal(row.from_user,{type:"answer",description:pc.localDescription.toJSON()});
+        } else if(s.type==="answer"&&pc){await pc.setRemoteDescription(new RTCSessionDescription(s.description));}
+        else if(s.type==="candidate"&&pc){if(pc.remoteDescription)await pc.addIceCandidate(new RTCIceCandidate(s.candidate));else{pc._pendingCandidates??=[];pc._pendingCandidates.push(s.candidate);}}
+        if(s.type==="offer"||s.type==="answer"){const pending=pc?._pendingCandidates||[];for(const c of pending)await pc.addIceCandidate(new RTCIceCandidate(c));if(pc)pc._pendingCandidates=[];}
+      }catch(e){console.warn("Signal handling",e);}
+      await supabase.from("doska_signals").delete().eq("id",row.id);
+    }).subscribe();
+}
+function subscribeRoom() {
+  roomChannel=supabase.channel("doska-room-"+currentRoom.id)
+    .on("postgres_changes",{event:"*",schema:"public",table:"doska_room_members",filter:"room_id=eq."+currentRoom.id},async payload=>{
+      if(payload.eventType==="INSERT"&&payload.new.user_id!==user.id){await refreshMembers();if(user.id.localeCompare(payload.new.user_id)<0)createOffer(payload.new.user_id);}
+      else await refreshMembers();
+    }).subscribe();
+  boardChannel=supabase.channel("doska-board-"+currentRoom.id)
+    .on("postgres_changes",{event:"INSERT",schema:"public",table:"doska_board_items",filter:"room_id=eq."+currentRoom.id},payload=>{
+      if(!boardItems.some(x=>x.id===payload.new.id)){boardItems.push(payload.new);renderBoard();}
+    })
+    .on("postgres_changes",{event:"UPDATE",schema:"public",table:"doska_board_items",filter:"room_id=eq."+currentRoom.id},payload=>{
+      boardItems=boardItems.map(x=>x.id===payload.new.id?payload.new:x);renderBoard();
+    })
+    .on("postgres_changes",{event:"DELETE",schema:"public",table:"doska_board_items",filter:"room_id=eq."+currentRoom.id},payload=>{
+      boardItems=boardItems.filter(x=>x.id!==payload.old.id);renderBoard();
+    }).subscribe();
+}
+function startHeartbeat() {
+  clearInterval(heartbeat);
+  const beat=()=>supabase.rpc("doska_touch_presence",{p_room_id:currentRoom.id});
+  beat();heartbeat=setInterval(beat,20000);
+}
+
+async function loadBoard() {
+  const {data,error}=await supabase.from("doska_board_items").select("*").eq("room_id",currentRoom.id).order("z_index").order("created_at");
+  if(error)throw error;boardItems=data||[];renderBoard();
+}
+const canvas=$("boardCanvas"),ctx=canvas.getContext("2d");
+function resizeCanvas() {
+  const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;
+  const dpr=Math.min(window.devicePixelRatio||1,2);canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);renderBoard();
+}
+window.addEventListener("resize",resizeCanvas);
+function pointFromEvent(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};}
+function drawStroke(points,color,width,erase=false) {
+  if(!points||points.length<1)return;const w=canvas.clientWidth,h=canvas.clientHeight;
+  ctx.save();ctx.strokeStyle=erase?"#f5f6fa":color;ctx.fillStyle=erase?"#f5f6fa":color;ctx.lineWidth=width;ctx.lineCap="round";ctx.lineJoin="round";
+  if(points.length===1){ctx.beginPath();ctx.arc(points[0].x*w,points[0].y*h,width/2,0,Math.PI*2);ctx.fill();}
+  else{ctx.beginPath();ctx.moveTo(points[0].x*w,points[0].y*h);for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x*w,points[i].y*h);ctx.stroke();}
+  ctx.restore();
+}
+function renderBoard() {
+  if(!canvas.width)return;const dpr=Math.min(window.devicePixelRatio||1,2),w=canvas.clientWidth,h=canvas.clientHeight;
+  ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);
+  for(const item of boardItems){const p=item.payload||{};
+    if(item.item_type==="stroke")drawStroke(p.points,p.color||"#26324a",p.width||4,p.erase);
+    if(item.item_type==="rect"){ctx.strokeStyle=p.color||"#26324a";ctx.lineWidth=p.width||3;ctx.strokeRect(p.x*w,p.y*h,p.w*w,p.h*h);}
+    if(item.item_type==="text"||item.item_type==="sticky"){
+      const x=p.x*w,y=p.y*h;
+      if(item.item_type==="sticky"){ctx.fillStyle=p.bg||"#fff0a8";ctx.fillRect(x,y,Math.max(130,(p.text||"").length*7),78);ctx.fillStyle="#333";}
+      else ctx.fillStyle=p.color||"#26324a";
+      ctx.font=(p.size||20)+"px Manrope, sans-serif";ctx.textBaseline="top";
+      String(p.text||"").split("\n").forEach((line,i)=>ctx.fillText(line,x+ (item.item_type==="sticky"?10:0),y+(item.item_type==="sticky"?10:0)+i*25));
+    }
+  }
+  if(drawing&&activePoints.length)drawStroke(activePoints,$("penColor").value,Number($("penWidth").value),selectedTool==="eraser");
+  $("boardItemCount").textContent=boardItems.length+" объектов";$("boardHint").style.display=boardItems.length?"none":"block";
+}
+async function saveItem(type,payload) {
+  const {data,error}=await supabase.from("doska_board_items").insert({room_id:currentRoom.id,created_by:user.id,item_type:type,payload}).select().single();
+  if(error){toast("Не удалось сохранить: "+error.message);return;}
+  if(!boardItems.some(x=>x.id===data.id)){boardItems.push(data);renderBoard();}
+}
+canvas.addEventListener("pointerdown",e=>{
+  if(!currentRoom)return;canvas.setPointerCapture(e.pointerId);const p=pointFromEvent(e);
+  if(selectedTool==="text"||selectedTool==="sticky"){
+    const text=prompt(selectedTool==="sticky"?"Текст заметки:":"Введите текст:");
+    if(text?.trim())saveItem(selectedTool==="sticky"?"sticky":"text",{x:p.x,y:p.y,text:text.trim().slice(0,500),color:$("penColor").value,size:20});
+    return;
+  }
+  drawing=true;startPoint=p;activePoints=[p];draftCanvas={};
+});
+canvas.addEventListener("pointermove",e=>{
+  if(!drawing)return;const p=pointFromEvent(e);
+  if(selectedTool==="rect"){draftCanvas={x:startPoint.x,y:startPoint.y,w:p.x-startPoint.x,h:p.y-startPoint.y};renderBoard();}
+  else{activePoints.push(p);renderBoard();}
+});
+canvas.addEventListener("pointerup",async e=>{
+  if(!drawing)return;drawing=false;
+  if(selectedTool==="rect"){
+    const p=pointFromEvent(e),rect={x:startPoint.x,y:startPoint.y,w:p.x-startPoint.x,h:p.y-startPoint.y};
+    if(Math.abs(rect.w)>.005&&Math.abs(rect.h)>.005)await saveItem("rect",{...rect,color:$("penColor").value,width:Number($("penWidth").value)});
+  } else if(activePoints.length) await saveItem("stroke",{points:activePoints,color:$("penColor").value,width:Number($("penWidth").value),erase:selectedTool==="eraser"});
+  activePoints=[];startPoint=null;draftCanvas=null;renderBoard();
+});
+canvas.addEventListener("pointercancel",()=>{drawing=false;activePoints=[];renderBoard();});
+document.querySelectorAll("[data-tool]").forEach(btn=>btn.addEventListener("click",()=>{selectedTool=btn.dataset.tool;document.querySelectorAll("[data-tool]").forEach(b=>b.classList.toggle("active",b===btn));canvas.style.cursor=selectedTool==="text"||selectedTool==="sticky"?"text":"crosshair";}));
+$("penWidth").addEventListener("input",()=>{$("widthValue").textContent=$("penWidth").value;});
+$("clearBoard").addEventListener("click",async()=>{
+  if(!confirm("Очистить доску для всех участников?"))return;
+  const {error}=await supabase.from("doska_board_items").delete().eq("room_id",currentRoom.id);
+  if(error)toast(error.message);else{boardItems=[];renderBoard();toast("Доска очищена");}
+});
+
+$("micBtn").addEventListener("click",()=>{
+  const tracks=localStream?.getAudioTracks()||[];if(!tracks.length){toast("Микрофон недоступен");return;}
+  const on=!tracks[0].enabled;tracks.forEach(t=>t.enabled=on);$("micBtn").classList.toggle("off",!on);$("micBtn").textContent=on?"♩":"×";
+});
+$("cameraBtn").addEventListener("click",async()=>{
+  try{
+    if(!localStream)localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:true});
+    let tracks=localStream.getVideoTracks();
+    if(!tracks.length){const extra=await navigator.mediaDevices.getUserMedia({video:true});extra.getVideoTracks().forEach(t=>{localStream.addTrack(t);peers.forEach(pc=>pc.addTrack(t,localStream));});tracks=localStream.getVideoTracks();}
+    const on=!tracks[0].enabled;tracks.forEach(t=>t.enabled=on);$("localVideo").srcObject=localStream;$("cameraBtn").classList.toggle("off",!on);
+  }catch(e){toast("Не удалось включить камеру");}
+});
+$("screenBtn").addEventListener("click",async()=>{
+  try{
+    if(screenStream){screenStream.getTracks().forEach(t=>t.stop());screenStream=null;$("screenBtn").classList.remove("off");return;}
+    screenStream=await navigator.mediaDevices.getDisplayMedia({video:true});
+    const track=screenStream.getVideoTracks()[0];
+    peers.forEach(pc=>{const sender=pc.getSenders().find(s=>s.track?.kind==="video");if(sender)sender.replaceTrack(track);});
+    $("localVideo").srcObject=screenStream;$("screenBtn").classList.add("off");
+    track.onended=()=>{const cam=localStream?.getVideoTracks()[0];peers.forEach(pc=>{const sender=pc.getSenders().find(s=>s.track?.kind==="video");if(sender&&cam)sender.replaceTrack(cam);});$("localVideo").srcObject=localStream;$("screenBtn").classList.remove("off");screenStream=null;};
+  }catch(e){toast("Демонстрация экрана недоступна в этом браузере");}
+});
+$("leaveCallBtn").addEventListener("click",async()=>{await leaveRoom();showView("homeView");await loadRooms();});
+
+async function leaveRoom(refresh=true) {
+  clearInterval(heartbeat);heartbeat=null;
+  [roomChannel,boardChannel,signalChannel].forEach(ch=>{if(ch)supabase.removeChannel(ch);});
+  roomChannel=boardChannel=signalChannel=null;
+  peers.forEach(pc=>pc.close());peers.clear();remoteStreams.clear();
+  if(localStream)localStream.getTracks().forEach(t=>t.stop());localStream=null;
+  if(screenStream)screenStream.getTracks().forEach(t=>t.stop());screenStream=null;
+  $("localVideo").srcObject=null;$("videoGrid").innerHTML='<div class="video-tile self-tile"><video id="localVideo" autoplay playsinline muted></video><span class="video-name">Вы</span><span class="video-placeholder">◉</span></div>';
+  currentRoom=null;roomMembers=[];boardItems=[];
+  if(refresh&&user)await loadRooms();
+}
+
+window.addEventListener("beforeunload",()=>{clearInterval(heartbeat);peers.forEach(pc=>pc.close());});
