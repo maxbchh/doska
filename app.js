@@ -21,16 +21,53 @@ function toast(message) { const el=$("toast"); el.textContent=message; el.classL
 function setMessage(id,message,ok=false) { const el=$(id); el.textContent=message; el.style.color=ok?"#83dfb8":""; }
 function initials(name="Я") { return name.trim().split(/[\s@._-]+/).filter(Boolean).slice(0,2).map(x=>x[0]).join("").toUpperCase() || "Я"; }
 function showError(error, target="homeMessage") { console.error(error); setMessage(target, error?.message || String(error)); }
-function cleanName(value) { return value.trim().slice(0,40); }
-
+function cleanName(value) { return String(value||"").trim().slice(0,40); }
 const savedGuestName=()=>localStorage.getItem("doska_guest_name")||"";
+const inviteAtStart=new URLSearchParams(location.search).get("room");
+function showAuthMode(mode) {
+  authMode=mode;
+  $("accountFields").classList.toggle("hidden",!!inviteAtStart);
+  $("guestFields").classList.toggle("hidden",!inviteAtStart);
+  $("authForm").classList.toggle("hidden",!!inviteAtStart);
+  $("guestForm").classList.toggle("hidden",!inviteAtStart);
+  $("authTitle").textContent=inviteAtStart?"Вас пригласили на доску!":(mode==="signup"?"Создать аккаунт":"С возвращением!");
+  $("authSubtitle").textContent=inviteAtStart?"Введите имя — регистрация не нужна.":(mode==="signup"?"Создайте аккаунт, чтобы сохранять свои комнаты.":"Войдите в аккаунт или продолжите через Google.");
+  $("authSubmit").textContent=mode==="signup"?"Создать аккаунт →":"Войти →";
+  $("authModeLogin").classList.toggle("active",mode==="login");
+  $("authModeSignup").classList.toggle("active",mode==="signup");
+}
 $("guestName").value=savedGuestName();
+showAuthMode("login");
+$("authModeLogin").addEventListener("click",()=>showAuthMode("login"));
+$("authModeSignup").addEventListener("click",()=>showAuthMode("signup"));
+
 $("authForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const email=$("authEmail").value.trim(),password=$("authPassword").value;
+  const displayName=cleanName($("accountName").value);
+  if(!email||!password){setMessage("authMessage","Укажите почту и пароль.");return;}
+  if(authMode==="signup"&&!displayName){setMessage("authMessage","Укажите имя.");return;}
+  $("authSubmit").disabled=true;$("authSubmit").textContent="Подождите…";setMessage("authMessage","");
+  try{
+    if(authMode==="signup"){
+      const {data,error}=await supabase.auth.signUp({email,password,options:{data:{display_name:displayName}}});
+      if(error)throw error;
+      if(data.session) await handleSession(data.session,displayName);
+      else setMessage("authMessage","Аккаунт создан. Проверьте почту и подтвердите адрес, затем войдите.",true);
+    }else{
+      const {data,error}=await supabase.auth.signInWithPassword({email,password});
+      if(error)throw error;
+      await handleSession(data.session,cleanName(data.user.user_metadata?.display_name)||email);
+    }
+  }catch(err){showError(err,"authMessage");}
+  finally{$("authSubmit").disabled=false;showAuthMode(authMode);}
+});
+$("guestForm").addEventListener("submit",async e=>{
   e.preventDefault();
   const displayName=cleanName($("guestName").value);
   if(!displayName){setMessage("authMessage","Введите имя.");return;}
   localStorage.setItem("doska_guest_name",displayName);
-  $("authSubmit").disabled=true;$("authSubmit").textContent="Подключаем…";setMessage("authMessage","");
+  $("guestSubmit").disabled=true;$("guestSubmit").textContent="Подключаем…";setMessage("authMessage","");
   try{
     let activeSession=session;
     if(!activeSession){
@@ -41,16 +78,22 @@ $("authForm").addEventListener("submit",async e=>{
     await handleSession(activeSession,displayName);
   }catch(err){
     const message=err?.message||String(err);
-    if(/anonymous|disabled|not enabled/i.test(message))setMessage("authMessage","В Supabase нужно включить Anonymous Sign-Ins: Authentication → Sign In / Providers → Anonymous.");
+    if(/anonymous|disabled|not enabled/i.test(message))setMessage("authMessage","Для входа по приглашению администратору нужно один раз включить Anonymous Sign-Ins в Supabase → Authentication → Sign In / Providers → Anonymous.");
     else showError(err,"authMessage");
-  }finally{$("authSubmit").disabled=false;$("authSubmit").innerHTML='Продолжить без регистрации <span>→</span>';}
+  }finally{$("guestSubmit").disabled=false;$("guestSubmit").innerHTML='Войти в комнату <span>→</span>';}
+});
+$("googleAuth").addEventListener("click",async()=>{
+  setMessage("authMessage","");
+  const {error}=await supabase.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin+location.pathname}});
+  if(error)showError(error,"authMessage");
 });
 $("logoutBtn").addEventListener("click",async()=>{await leaveRoom(false);await supabase.auth.signOut();await handleSession(null);});
 async function handleSession(nextSession,displayName=savedGuestName()) {
   session=nextSession;user=nextSession?.user||null;
   if(!user){showView("authView");$("logoutBtn").classList.add("hidden");setConnection(false,"Не подключено");return;}
   $("logoutBtn").classList.remove("hidden");
-  const shownName=displayName||user.user_metadata?.display_name||user.email||"Участник";
+  const metadata=user.user_metadata||{};
+  const shownName=displayName||metadata.display_name||metadata.full_name||user.email||"Участник";
   $("userEmail").textContent=shownName;$("userAvatar").textContent=initials(shownName);
   $("displayNameCreate").value=shownName;$("displayNameJoin").value=shownName;
   setConnection(true,"Подключено");showView("homeView");
