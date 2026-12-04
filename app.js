@@ -40,7 +40,7 @@ $("authForm").addEventListener("submit",async e=>{
   try {
     const result = authMode==="login"
       ? await supabase.auth.signInWithPassword({email,password})
-      : await supabase.auth.signUp({email,password});
+      : await supabase.auth.signUp({email,password,options:{emailRedirectTo:window.location.origin+window.location.pathname}});
     if(result.error) throw result.error;
     if(authMode==="signup" && !result.data.session) setMessage("authMessage","Проверьте почту и подтвердите регистрацию.",true);
     else await handleSession(result.data.session);
